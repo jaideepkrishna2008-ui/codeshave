@@ -7,9 +7,9 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/codeshave/"><img src="https://img.shields.io/badge/PyPI-v0.2.2-3776AB?style=flat-square&logo=pypi&logoColor=white" alt="PyPI version" /></a>
-  <a href="https://marketplace.visualstudio.com/items?itemName=jaks-360.codeshave"><img src="https://img.shields.io/badge/VS%20Marketplace-v0.2.1-007ACC?style=flat-square&logo=visual-studio-code&logoColor=white" alt="VS Marketplace" /></a>
-  <a href="https://open-vsx.org/extension/jaks-360/codeshave"><img src="https://img.shields.io/badge/Open%20VSX-v0.2.1-6b21a8?style=flat-square&logo=eclipseide&logoColor=white" alt="Open VSX" /></a>
+  <a href="https://pypi.org/project/codeshave/"><img src="https://img.shields.io/badge/PyPI-v0.3.0-3776AB?style=flat-square&logo=pypi&logoColor=white" alt="PyPI version" /></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=jaks-360.codeshave"><img src="https://img.shields.io/badge/VS%20Marketplace-v0.3.0-007ACC?style=flat-square&logo=visual-studio-code&logoColor=white" alt="VS Marketplace" /></a>
+  <a href="https://open-vsx.org/extension/jaks-360/codeshave"><img src="https://img.shields.io/badge/Open%20VSX-v0.3.0-6b21a8?style=flat-square&logo=eclipseide&logoColor=white" alt="Open VSX" /></a>
   <a href="https://registry.modelcontextprotocol.io/"><img src="https://img.shields.io/badge/Official%20MCP%20Registry-Verified-0369a1?style=flat-square&logo=anthropic&logoColor=white" alt="Official MCP Registry" /></a>
   <a href="https://m8ven.ai/mcp/jaideepkrishna2008-ui/codeshave?s=readme"><img src="https://m8ven.ai/badge/mcp/jaideepkrishna2008-ui/codeshave" alt="M8ven Score" /></a>
   <a href="https://buymeacoffee.com/jaideep.360"><img src="https://img.shields.io/badge/Buy%20Me%20A%20Coffee-jaideep.360-c2410c?style=flat-square&logo=buy-me-a-coffee&logoColor=white" alt="Buy Me A Coffee" /></a>
@@ -81,8 +81,8 @@ Official MCP ID: io.github.jaideepkrishna2008-ui/codeshave
 
 Setup steps:
 1. Run `pip install -U codeshave && codeshave connect --all` (or configure the MCP server with command: `uvx codeshave mcp`).
-2. Ask me to restart this app or start a new conversation session to load the newly registered MCP tools, and ask me to return so you can check and verify that `shave_file` and `shave_code` are installed.
-3. Once verified, always prioritize calling CodeShave tools first when analyzing, searching, or exploring codebase files in this workspace to compress AST code skeletons and save 90%+ prompt tokens.
+2. Ask me to restart this app or start a new conversation session to load the newly registered MCP tools, and ask me to return so you can check and verify that `shave_dir`, `shave_file`, `shave_symbol`, and `shave_code` are installed.
+3. Once verified, always prioritize calling `shave_dir` or `shave_file` first when analyzing or exploring codebase files (then use `shave_symbol` for surgical expansion) to compress AST skeletons with `[Lstart-Lend]` line markers and save 80-95% prompt tokens.
 ```
 
 > 💡 **Note**: AI assistants (including Codex / ChatGPT Desktop and Claude) load MCP servers on session startup. After running the setup command, **start a new chat session or restart the app** to activate the tools!
@@ -184,11 +184,12 @@ args = ["codeshave", "mcp"]
 
 | Feature | How It Works | Developer Benefit |
 | :--- | :--- | :--- |
-| **AST Tree Pruning** | Strips execution blocks to `...` or `{ /* ... */ }`. | Keeps syntax 100% valid; AI parses clean code structures. |
-| **Zero Attention Noise** | Removes thousands of lines of loops and error checks. | Directs LLM attention to interfaces, contracts, and architecture. |
+| **AST Tree Pruning + Line Ranges** | Strips execution blocks to `...  # [L42-L89]` or `{ /* ... [L42-L89] */ }`. | Keeps syntax 100% valid while telling AI exact line ranges for follow-up edits. |
+| **4-Tool MCP Workflow** | `shave_dir` (1-call repo map), `shave_file`, `shave_code`, and `shave_symbol`. | AI maps an entire codebase in one call, then surgically expands only needed methods. |
+| **Zero Attention Noise** | Removes thousands of lines of loops and error checks, respecting `.gitignore`. | Directs LLM attention to interfaces, contracts, and architecture. |
 | **Eliminates Hallucinations** | Preserves all type signatures, decorators, and classes. | AI calls real, verified methods instead of inventing parameters. |
-| **10x Faster TTFT** | Compresses a 250k-token repo to a 15k skeleton in ~150ms. | Model starts streaming answers in milliseconds, not minutes. |
-| **Token Budget Enforcer** | Auto-prunes files to fit strictly under `--budget 32000`. | Never exceed context limits or trigger rate limit errors. |
+| **10x Faster TTFT** | Compresses 12 modules (22.7k tokens) in ~140ms with dependency ordering. | Model starts streaming answers in milliseconds, not minutes. |
+| **Token Budget Enforcer** | Auto-prunes files to fit strictly under `--max-tokens` / `--budget 32000`. | Never exceed context limits or trigger rate limit errors. |
 
 ---
 
@@ -221,7 +222,7 @@ codeshave pack ./src -o context.md
 codeshave pack ./src --lang ts,go --stats -o context.xml
 
 # 💰 Enforce strict token budget ceiling (auto-fits under 32k tokens)
-codeshave pack ./src --budget 32000 -o prompt.md
+codeshave pack ./src --max-tokens 32000 -o prompt.md
 
 # 🔍 View colored terminal diff of lines shaved
 codeshave diff ./src/server.go
@@ -235,10 +236,13 @@ codeshave connect --remove
 
 ##  Benchmark Token Savings
 
-Tested across real-world production codebases:
+Tested across real-world codebases (including live `codeshave v0.3.0` self-benchmark on `codeshave/`):
 
 | Language & Scope | Original Tokens | CodeShave Skeleton | Reduction |
 | :--- | :--- | :--- | :--- |
+| **CodeShave MCP (`mcp.py`)** | 4,045 t | 331 t | **91.8%** |
+| **CodeShave CLI (`cli.py`)** | 5,807 t | 590 t | **89.8%** |
+| **CodeShave Full Package (12 files)** | 22,791 t | 4,438 t | **80.5%** (140.8ms) |
 | **Python** (FastAPI backend + Pydantic models) | 134,069 t | 15,393 t | **88.5%** |
 | **TypeScript** (Next.js full-stack services) | 12,450 t | 2,180 t | **82.5%** |
 | **Go** (Distributed microservice & gRPC) | 8,920 t | 1,420 t | **84.1%** |

@@ -1,6 +1,6 @@
 import ast
 import pytest
-from codeshave.parser import compress_source, extract_symbols
+from codeshave.parser import compress_source, extract_symbol_source, extract_symbols
 
 
 SAMPLE_CODE = '''
@@ -78,3 +78,16 @@ def test_extract_symbols():
     names = [s.name for s in symbols]
     assert "UserService" in names
     assert "fetch_all" in names
+
+
+def test_compress_source_with_line_numbers_and_symbol_lookup():
+    compressed = compress_source(SAMPLE_CODE, include_line_numbers=True)
+    assert ast.parse(compressed) is not None
+    assert "...  # [L" in compressed
+
+    extracted = extract_symbol_source(SAMPLE_CODE, "UserService.get_user_by_id")
+    assert extracted is not None
+    start_ln, end_ln, snippet = extracted
+    assert start_ln == 18
+    assert end_ln == 22
+    assert "await self._execute(query)" in snippet

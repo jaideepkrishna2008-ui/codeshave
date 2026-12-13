@@ -74,6 +74,8 @@ def test_mcp_tools():
     names = [t["name"] for t in tools]
     assert "shave_code" in names
     assert "shave_file" in names
+    assert "shave_dir" in names
+    assert "shave_symbol" in names
     for tool in tools:
         ann = tool.get("annotations")
         assert isinstance(ann, dict)
@@ -89,6 +91,44 @@ def test_mcp_tools():
     })
     assert res["isError"] is False
     assert "def hello():" in res["content"][0]["text"]
+    assert "[L1-L2]" in res["content"][0]["text"]
+
+
+def test_mcp_shave_dir_and_symbol_and_gitignore(tmp_path: Path):
+    (tmp_path / ".gitignore").write_text("ignored_dir/\n*.secret.py\n")
+    ignored_dir = tmp_path / "ignored_dir"
+    ignored_dir.mkdir()
+    (ignored_dir / "skip.py").write_text("def hidden():\n    return 1\n")
+    (tmp_path / "keys.secret.py").write_text("def secret_fn():\n    return 2\n")
+
+    svc = tmp_path / "app.py"
+    svc.write_text(
+        "class Engine:\n"
+        "    def boot(self, fast: bool = True) -> str:\n"
+        "        mode = 'fast' if fast else 'safe'\n"
+        "        return mode\n"
+    )
+
+    dir_res = handle_call_tool({
+        "name": "shave_dir",
+        "arguments": {"dir_path": str(tmp_path)}
+    })
+    assert dir_res["isError"] is False
+    dir_text = dir_res["content"][0]["text"]
+    assert "app.py" in dir_text
+    assert "Engine" in dir_text
+    assert "[L2-L4]" in dir_text
+    assert "skip.py" not in dir_text
+    assert "keys.secret.py" not in dir_text
+
+    sym_res = handle_call_tool({
+        "name": "shave_symbol",
+        "arguments": {"file_path": str(svc), "symbol_name": "Engine.boot"}
+    })
+    assert sym_res["isError"] is False
+    sym_text = sym_res["content"][0]["text"]
+    assert "[L2-L4]" in sym_text
+    assert "mode = 'fast' if fast else 'safe'" in sym_text
 
 
 def test_cli_pack_polyglot(tmp_path: Path, monkeypatch):

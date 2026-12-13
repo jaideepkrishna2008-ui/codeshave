@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
+from codeshave import __version__
 from codeshave.languages import detect_language
 
 
@@ -79,7 +80,7 @@ def format_json(items: List[FileContextItem]) -> str:
         }
         for item in items
     ]
-    return json.dumps({"codeshave_version": "0.2.0", "files": data}, indent=2)
+    return json.dumps({"codeshave_version": __version__, "files": data}, indent=2)
 
 
 def format_bundle(items: List[FileContextItem], output_format: str = "markdown") -> str:

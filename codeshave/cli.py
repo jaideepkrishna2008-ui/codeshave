@@ -25,6 +25,7 @@ from codeshave.connect import (
 from codeshave.estimator import compute_savings, estimate_tokens
 from codeshave.formatters import FileContextItem, format_bundle
 from codeshave.graph import DependencyResolver
+from codeshave.ignore import DEFAULT_EXCLUDES, IgnoreMatcher
 from codeshave.languages import (
     EXTENSION_MAP,
     SUPPORTED_EXTENSIONS,
@@ -32,28 +33,6 @@ from codeshave.languages import (
     detect_language,
 )
 from codeshave.mcp import run_mcp_server
-
-DEFAULT_EXCLUDES = {
-    ".git",
-    ".venv",
-    "venv",
-    "env",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
-    "build",
-    "dist",
-    "node_modules",
-    "target",
-    "bin",
-    "obj",
-    ".next",
-    ".nuxt",
-    ".output",
-    "coverage",
-    ".turbo",
-}
 
 
 def parse_lang_filter(lang_str: Optional[str]) -> Optional[Set[str]]:
@@ -80,12 +59,21 @@ def parse_lang_filter(lang_str: Optional[str]) -> Optional[Set[str]]:
 
 
 def find_source_files(
-    target: Path, excludes: Set[str], extensions: Optional[Set[str]] = None
+    target: Path,
+    excludes: Optional[Set[str]] = None,
+    extensions: Optional[Set[str]] = None,
+    use_gitignore: bool = True,
 ) -> List[Path]:
-    """Recursively finds all supported source files excluding build and cache folders."""
+    """Recursively finds all supported source files respecting .gitignore and excludes."""
     allowed_exts = extensions or SUPPORTED_EXTENSIONS
     if target.is_file():
         return [target]
+
+    matcher = IgnoreMatcher(
+        target,
+        extra_excludes=excludes if excludes is not None else DEFAULT_EXCLUDES,
+        use_gitignore=use_gitignore,
+    )
 
     found: List[Path] = []
     for p in sorted(target.rglob("*")):
@@ -93,8 +81,7 @@ def find_source_files(
             continue
         if p.suffix.lower() not in allowed_exts:
             continue
-        parts = set(p.parts)
-        if parts.intersection(excludes):
+        if matcher.is_ignored(p):
             continue
         found.append(p)
     return found
@@ -143,7 +130,12 @@ def handle_pack(args: argparse.Namespace) -> int:
             sys.stderr.write("No modified source files detected in git working tree.\n")
             return 0
     else:
-        files = find_source_files(target, excludes, extensions=lang_exts)
+        files = find_source_files(
+            target,
+            excludes,
+            extensions=lang_exts,
+            use_gitignore=not getattr(args, "no_gitignore", False),
+        )
 
     if not files:
         sys.stderr.write("No source files found to process.\n")
@@ -163,6 +155,7 @@ def handle_pack(args: argparse.Namespace) -> int:
 
     preserve_docs = not args.no_docs
     preserve_priv = not args.no_private
+    include_lines = not getattr(args, "no_lines", False)
 
     if args.stats or not args.output:
         sys.stderr.write(f"\n⚡ CodeShave v{__version__} — Universal Multi-Language Code Compressor\n")
@@ -180,6 +173,7 @@ def handle_pack(args: argparse.Namespace) -> int:
                 filename_or_ext=f.name,
                 preserve_docstrings=preserve_docs,
                 preserve_private=preserve_priv,
+                include_line_numbers=include_lines,
             )
             orig_t = estimate_tokens(content)
             comp_t = estimate_tokens(compressed)
@@ -270,18 +264,25 @@ def handle_clip(args: argparse.Namespace) -> int:
     elif target.is_file():
         files = [target]
     else:
-        files = find_source_files(target, DEFAULT_EXCLUDES, extensions=lang_exts)
+        files = find_source_files(
+            target,
+            DEFAULT_EXCLUDES,
+            extensions=lang_exts,
+            use_gitignore=not getattr(args, "no_gitignore", False),
+        )
 
     if not files:
         sys.stderr.write("No source files found to clip.\n")
         return 1
 
+    include_lines = not getattr(args, "no_lines", False)
     if len(files) == 1 and target.is_file():
         content = target.read_text(encoding="utf-8")
         compressed = compress_code(
             content,
             filename_or_ext=target.name,
             preserve_docstrings=not args.no_docs,
+            include_line_numbers=include_lines,
         )
         lang = detect_language(target.name, content)
         report = compute_savings(content, compressed)
@@ -304,6 +305,7 @@ def handle_clip(args: argparse.Namespace) -> int:
                 code,
                 filename_or_ext=f.name,
                 preserve_docstrings=not args.no_docs,
+                include_line_numbers=include_lines,
             )
             ot = estimate_tokens(code)
             ct = estimate_tokens(comp)
@@ -379,6 +381,7 @@ def handle_inspect(args: argparse.Namespace) -> int:
         content,
         filename_or_ext=target.name,
         preserve_docstrings=not args.no_docs,
+        include_line_numbers=not getattr(args, "no_lines", False),
     )
     report = compute_savings(content, compressed)
     lang = detect_language(target.name, content)
@@ -471,12 +474,14 @@ def main() -> None:
         default="md",
         help="Context bundle format (default: md)",
     )
-    pack_p.add_argument("--budget", type=int, help="Target max token ceiling (auto-compresses to fit)")
+    pack_p.add_argument("--budget", "--max-tokens", dest="budget", type=int, help="Target max token ceiling (auto-compresses to fit)")
     pack_p.add_argument("--lang", help="Filter by language or extension (e.g. 'python', 'ts', 'go,rust')")
     pack_p.add_argument("--git", action="store_true", help="Compress only git-modified files")
     pack_p.add_argument("--staged", action="store_true", help="Compress only git staged changes")
     pack_p.add_argument("--no-docs", action="store_true", help="Omit docstrings for maximum token savings")
     pack_p.add_argument("--no-private", action="store_true", help="Omit private functions (_func)")
+    pack_p.add_argument("--no-lines", action="store_true", help="Omit [Lstart-Lend] line range comments")
+    pack_p.add_argument("--no-gitignore", action="store_true", help="Do not apply .gitignore rules")
     pack_p.add_argument("--no-sort", action="store_true", help="Disable dependency topological ordering")
     pack_p.add_argument("--exclude", help="Comma-separated directories to exclude")
     pack_p.add_argument("--stats", action="store_true", help="Force display of summary metrics")
@@ -488,6 +493,8 @@ def main() -> None:
     clip_p.add_argument("--git", action="store_true", help="Clip only git-modified files")
     clip_p.add_argument("--staged", action="store_true", help="Clip only git staged changes")
     clip_p.add_argument("--no-docs", action="store_true", help="Omit docstrings")
+    clip_p.add_argument("--no-lines", action="store_true", help="Omit [Lstart-Lend] line range comments")
+    clip_p.add_argument("--no-gitignore", action="store_true", help="Do not apply .gitignore rules")
 
     # Diff command
     diff_p = subparsers.add_parser("diff", help="View colored terminal diff showing shaved lines")
@@ -498,6 +505,7 @@ def main() -> None:
     inspect_p = subparsers.add_parser("inspect", help="Inspect compressed skeleton of a single file")
     inspect_p.add_argument("path", help="Target source file")
     inspect_p.add_argument("--no-docs", action="store_true", help="Omit docstrings")
+    inspect_p.add_argument("--no-lines", action="store_true", help="Omit [Lstart-Lend] line range comments")
 
     # MCP command
     subparsers.add_parser("mcp", help="Launch Model Context Protocol (MCP) stdio server")

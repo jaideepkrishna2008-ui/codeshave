@@ -9,9 +9,10 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Optional, Set
+from typing import Optional, Set, Tuple
 
 from codeshave.parser import compress_source as compress_python_source
+from codeshave.parser import extract_symbol_source as extract_python_symbol
 
 # Mapping of file extensions to canonical language identifiers
 EXTENSION_MAP: dict[str, str] = {
@@ -134,7 +135,7 @@ def _is_function_header(stmt: str) -> bool:
     return False
 
 
-def skeletonize_curly(source: str) -> str:
+def skeletonize_curly(source: str, include_line_numbers: bool = False) -> str:
     """
     Fast, deterministic curly-brace skeletonizer for C-style languages.
     Preserves all interfaces, type aliases, classes, annotations, imports/exports,
@@ -250,7 +251,12 @@ def skeletonize_curly(source: str) -> str:
                             inner_str = None
                     j += 1
 
-                result.append('{ /* ... */ }')
+                if include_line_numbers:
+                    start_ln = source.count("\n", 0, i) + 1
+                    end_ln = start_ln + source.count("\n", i, j)
+                    result.append(f"{{ /* ... [L{start_ln}-L{end_ln}] */ }}")
+                else:
+                    result.append("{ /* ... */ }")
                 statement_buf = []
                 i = j
                 continue
@@ -282,7 +288,7 @@ def skeletonize_curly(source: str) -> str:
     return "".join(result)
 
 
-def skeletonize_ruby(source: str) -> str:
+def skeletonize_ruby(source: str, include_line_numbers: bool = False) -> str:
     """
     Skeletonizer for Ruby files (def ... end).
     """
@@ -290,14 +296,18 @@ def skeletonize_ruby(source: str) -> str:
     result: list[str] = []
     in_def = False
     def_indent = 0
+    def_start_ln = 0
+    placeholder_idx = -1
 
-    for line in lines:
+    for idx, line in enumerate(lines, start=1):
         stripped = line.strip()
         if not in_def:
             if stripped.startswith("def ") or stripped.startswith("def\t"):
                 in_def = True
                 def_indent = len(line) - len(line.lstrip())
+                def_start_ln = idx
                 result.append(line)
+                placeholder_idx = len(result)
                 result.append(" " * (def_indent + 2) + "# ...")
                 continue
             result.append(line)
@@ -305,7 +315,12 @@ def skeletonize_ruby(source: str) -> str:
             # Check for matching end
             cur_indent = len(line) - len(line.lstrip())
             if stripped == "end" and cur_indent == def_indent:
+                if include_line_numbers and placeholder_idx >= 0:
+                    result[placeholder_idx] = (
+                        " " * (def_indent + 2) + f"# ... [L{def_start_ln}-L{idx}]"
+                    )
                 in_def = False
+                placeholder_idx = -1
                 result.append(line)
 
     return "\n".join(result)
@@ -316,6 +331,7 @@ def compress_code(
     filename_or_ext: str = "python",
     preserve_docstrings: bool = True,
     preserve_private: bool = True,
+    include_line_numbers: bool = False,
 ) -> str:
     """
     Universal code compression entry point. Dispatches to Python AST engine
@@ -329,16 +345,68 @@ def compress_code(
                 source_code,
                 preserve_docstrings=preserve_docstrings,
                 preserve_private=preserve_private,
+                include_line_numbers=include_line_numbers,
             )
         except Exception:
             # Fallback if Python source has a syntax error
             return source_code
 
     if lang in CURLY_LANGUAGES:
-        return skeletonize_curly(source_code)
+        return skeletonize_curly(source_code, include_line_numbers=include_line_numbers)
 
     if lang == "ruby":
-        return skeletonize_ruby(source_code)
+        return skeletonize_ruby(source_code, include_line_numbers=include_line_numbers)
 
     # For generic markup/data/unsupported files, return unchanged or stripped
     return source_code
+
+
+def extract_symbol_from_code(
+    source_code: str,
+    symbol_name: str,
+    filename_or_ext: str = "python",
+) -> Optional[Tuple[int, int, str]]:
+    """
+    Extracts the full implementation of a named class, function, or method.
+    Supports Python (including Class.method), curly-brace languages, and Ruby.
+    """
+    lang = detect_language(filename_or_ext, source_code)
+    if lang == "python":
+        try:
+            return extract_python_symbol(source_code, symbol_name)
+        except Exception:
+            return None
+
+    target_name = symbol_name.split(".")[-1]
+    lines = source_code.splitlines()
+
+    if lang == "ruby":
+        pat = re.compile(rf"^\s*(?:def|class|module)\s+{re.escape(target_name)}\b")
+        for idx, line in enumerate(lines):
+            if pat.match(line):
+                indent = len(line) - len(line.lstrip())
+                for end_idx in range(idx + 1, len(lines)):
+                    s = lines[end_idx].strip()
+                    cur_indent = len(lines[end_idx]) - len(lines[end_idx].lstrip())
+                    if s == "end" and cur_indent == indent:
+                        return idx + 1, end_idx + 1, "\n".join(lines[idx : end_idx + 1])
+        return None
+
+    # Generic curly-brace extraction
+    decl_pat = re.compile(
+        rf"(?:^|\b(?:function|fn|func|def|class|interface|struct|impl|enum|async|export|public|private|protected|static)\b).*?\b{re.escape(target_name)}\b"
+    )
+    for idx, line in enumerate(lines):
+        if decl_pat.search(line):
+            depth = 0
+            found_brace = False
+            for end_idx in range(idx, len(lines)):
+                for ch in lines[end_idx]:
+                    if ch == "{":
+                        depth += 1
+                        found_brace = True
+                    elif ch == "}":
+                        depth -= 1
+                if found_brace and depth <= 0:
+                    return idx + 1, end_idx + 1, "\n".join(lines[idx : end_idx + 1])
+    return None

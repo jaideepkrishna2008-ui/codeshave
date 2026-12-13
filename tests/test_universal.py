@@ -2,7 +2,13 @@
 Unit tests for multi-language code compression and universal skeletonization.
 """
 
-from codeshave.languages import compress_code, detect_language, skeletonize_curly, skeletonize_ruby
+from codeshave.languages import (
+    compress_code,
+    detect_language,
+    extract_symbol_from_code,
+    skeletonize_curly,
+    skeletonize_ruby,
+)
 
 
 def test_detect_language():
@@ -156,8 +162,27 @@ class Greeter
   end
 end
 """
-    result = compress_code(ruby_code, filename_or_ext="greeter.rb")
+    result = compress_code(ruby_code, filename_or_ext="greeter.rb", include_line_numbers=True)
     assert "class Greeter" in result
     assert "def initialize(name)" in result
+    assert "# ... [L3-L5]" in result
     assert "def greet" in result
     assert "@name = name" not in result
+
+
+def test_curly_line_numbers_and_symbol_extract():
+    ts_code = (
+        "export class Calc {\n"
+        "    add(a: number, b: number): number {\n"
+        "        const res = a + b;\n"
+        "        return res;\n"
+        "    }\n"
+        "}\n"
+    )
+    sk = compress_code(ts_code, filename_or_ext="calc.ts", include_line_numbers=True)
+    assert "{ /* ... [L2-L5] */ }" in sk
+
+    sym = extract_symbol_from_code(ts_code, "Calc.add", filename_or_ext="calc.ts")
+    assert sym is not None
+    assert sym[0] == 2 and sym[1] == 5
+    assert "const res = a + b;" in sym[2]

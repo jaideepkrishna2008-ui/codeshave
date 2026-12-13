@@ -2,7 +2,7 @@
   "name": "codeshave",
   "displayName": "CodeShave: AST Code Compressor & MCP Server",
   "description": "High-speed AST code context compressor & 1-click MCP server for AI coding assistants (Claude, Cursor, Copilot, Antigravity). Saves 90%+ prompt tokens.",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "license": "MIT",
   "publisher": "jaks-360",
   "repository": {
@@ -42,6 +42,11 @@
         "category": "CodeShave"
       },
       {
+        "command": "codeshave.compressTarget",
+        "title": "CodeShave: Copy Shaved AI Context (File/Folder)",
+        "category": "CodeShave"
+      },
+      {
         "command": "codeshave.compressSelection",
         "title": "CodeShave: Compress Selection to Clipboard",
         "category": "CodeShave"
@@ -53,6 +58,12 @@
       }
     ],
     "menus": {
+      "explorer/context": [
+        {
+          "command": "codeshave.compressTarget",
+          "group": "7_modification"
+        }
+      ],
       "editor/context": [
         {
           "command": "codeshave.compressSelection",

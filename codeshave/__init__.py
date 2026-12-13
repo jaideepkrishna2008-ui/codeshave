@@ -8,13 +8,13 @@ Author: Jaideep Krishna A (@jaideepkrishna2008-ui)
 License: MIT
 """
 
+__version__ = "0.3.0"
+
 from codeshave.parser import compress_source, extract_symbols
 from codeshave.languages import compress_code, detect_language, SUPPORTED_EXTENSIONS
 from codeshave.estimator import estimate_tokens, compute_savings
 from codeshave.graph import DependencyResolver
 from codeshave.formatters import format_bundle
-
-__version__ = "0.2.2"
 __all__ = [
     "compress_code",
     "compress_source",
